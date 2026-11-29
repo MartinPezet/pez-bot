@@ -24,9 +24,10 @@ export async function sync(d: Deps): Promise<JobResult> {
     }
   }
   const prs = await d.gh.listPrs()
-  for (const issue of allowed.filter(i => stateOf(i) === 'state:pr-review')) {
-    if (await handleFailedCi(d, issue, prs)) changed++
-    else if (await handleReviewFeedback(d, issue, prs)) changed++
+  for (const issue of allowed) {
+    const s = stateOf(issue)
+    if (s === 'state:pr-review' && (await handleFailedCi(d, issue, prs))) changed++
+    else if ((s === 'state:pr-review' || s === 'state:approved') && (await handleReviewFeedback(d, issue, prs))) changed++
   }
   return { outcome: changed ? 'ok' : 'noop', detail: `${changed} issue(s) moved` }
 }
@@ -108,10 +109,12 @@ async function handleFailedCi(d: Deps, issue: Issue, prs: PullRequest[]): Promis
  * New comments from allowed authors on an open implementation PR (conversation, review bodies,
  * inline) send the issue back to the build, which addresses them on the same branch.
  * The first sight of a PR counts every earlier comment, since none were ever handed over.
+ * While the issue waits in `approved` (a build is queued), new comments join that build instead of the round after it.
+ * In `pr-review`, feedback already in kv but never built (a CI fix went first) sends it back too.
  */
 async function handleReviewFeedback(d: Deps, issue: Issue, prs: PullRequest[]): Promise<boolean> {
   const n = issue.number
-  if (stateOf(issue) !== 'state:pr-review') return false
+  const queued = stateOf(issue) === 'state:approved'
   const pr = prs.find(p => p.state === 'OPEN' && p.headRefName === `change/issue-${n}`)
   if (!pr) return false
   const seen = kv.get(d.db, REVIEW_SEEN(pr.number)) ?? ''
@@ -120,13 +123,24 @@ async function handleReviewFeedback(d: Deps, issue: Issue, prs: PullRequest[]): 
     .filter(c => isAllowedAuthor(c.author, d.project.allowedAuthors) && c.createdAt > seen)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
   const newest = fresh.at(-1)
-  if (!newest) return false
-
   const earlier = kv.get(d.db, REVIEW_FEEDBACK(n))
-  kv.set(d.db, REVIEW_FEEDBACK(n), [earlier, renderComments(fresh)].filter(Boolean).join('\n\n---\n\n'))
-  kv.set(d.db, REVIEW_SEEN(pr.number), newest.createdAt)
+  if (!newest && (queued || !earlier)) return false
+
+  if (newest) {
+    kv.set(d.db, REVIEW_FEEDBACK(n), [earlier, renderComments(fresh)].filter(Boolean).join('\n\n---\n\n'))
+    kv.set(d.db, REVIEW_SEEN(pr.number), newest.createdAt)
+  }
+  if (queued) {
+    await d.gh.comment(n, `💬 ${fresh.length} new review comment(s) on ${pr.url}. Added to the queued build.`)
+    return true
+  }
   await setState(d.gh, issue, 'state:approved')
-  await d.gh.comment(n, `💬 ${fresh.length} new review comment(s) on ${pr.url}. Sending it back to the runner to address them.`)
+  await d.gh.comment(
+    n,
+    newest
+      ? `💬 ${fresh.length} new review comment(s) on ${pr.url}. Sending it back to the runner to address them.`
+      : `💬 Review comments on ${pr.url} waited behind a CI fix. Sending it back to the runner to address them.`,
+  )
   d.digest.add('💬', `Review feedback on #${n} ${issue.title}; sent back to address it`, pr.url)
   return true
 }
