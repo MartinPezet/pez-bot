@@ -157,7 +157,7 @@ export async function build(d: Deps, issue: Issue, o: { ignoreBudget: boolean })
   kv.del(d.db, CI_FIX_FAILURE(n))
   if (feedback) kv.del(d.db, REVIEW_FEEDBACK(n))
   const done = ciFailure ? 'CI fix pushed' : feedback ? 'Review feedback addressed' : 'Implementation PR opened'
-  await d.gh.comment(n, ciFailure ? `🔧 Pushed a CI fix: ${url}` : feedback ? `🔧 Addressed the review comments: ${url}` : `✅ Implementation PR ready: ${url}`)
+  await d.gh.comment(n, ciFailure ? `🔧 Pushed a CI fix: ${url}` : feedback ? `🔧 Addressed the review comments handed over before this build started: ${url}. Newer ones go to the next round.` : `✅ Implementation PR ready: ${url}`)
   d.digest.add(ciFailure || feedback ? '🔧' : '🚀', `${done} for #${n} ${issue.title}`, url)
   return { outcome: 'ok', issue: n, detail: url, worktree: dir, ...cost }
 }

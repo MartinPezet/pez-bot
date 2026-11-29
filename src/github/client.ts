@@ -240,14 +240,21 @@ export class HttpGitHub implements GitHub {
   async prReviewComments(pr: number): Promise<IssueComment[]> {
     type User = { login: string } | null
     const reviews = await this.paginate<{ id: number; user: User; body: string | null; submitted_at: string | null }>(`${this.base}/pulls/${pr}/reviews`)
-    const inline = await this.paginate<{ id: number; user: User; body: string; path: string; line: number | null; created_at: string }>(
-      `${this.base}/pulls/${pr}/comments`,
-    )
+    const inline = await this.paginate<{
+      id: number; user: User; body: string; path: string; line: number | null; created_at: string; pull_request_review_id: number | null
+    }>(`${this.base}/pulls/${pr}/comments`)
+    // An inline comment's created_at is when its draft was written; it reaches anyone only when its review is submitted.
+    const submitted = new Map(reviews.map(r => [r.id, r.submitted_at]))
     return [
       ...reviews
         .filter(r => r.body?.trim() && r.submitted_at)
         .map(r => ({ id: r.id, author: r.user?.login ?? 'ghost', body: r.body ?? '', createdAt: r.submitted_at ?? '' })),
-      ...inline.map(c => ({ id: c.id, author: c.user?.login ?? 'ghost', body: `\`${c.path}${c.line ? `:${c.line}` : ''}\`: ${c.body}`, createdAt: c.created_at })),
+      ...inline.map(c => ({
+        id: c.id,
+        author: c.user?.login ?? 'ghost',
+        body: `\`${c.path}${c.line ? `:${c.line}` : ''}\`: ${c.body}`,
+        createdAt: (c.pull_request_review_id != null && submitted.get(c.pull_request_review_id)) || c.created_at,
+      })),
     ]
   }
 

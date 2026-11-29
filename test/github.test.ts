@@ -41,6 +41,23 @@ describe('HttpGitHub', () => {
     expect(calls[0]?.url).toBe('https://api.github.com/repos/acme/app/issues?state=open&labels=state%3Aready&per_page=100')
   })
 
+  it('dates inline review comments by when their review was submitted', async () => {
+    const { fn } = fakeFetch(c =>
+      c.url.includes('/reviews')
+        ? { json: [{ id: 5, user: { login: 'm' }, body: '', submitted_at: '2026-11-28T22:19:38Z' }] }
+        : {
+            json: [
+              { id: 9, user: { login: 'm' }, body: 'centre it', path: 'a.vue', line: 17, created_at: '2026-11-28T16:42:26Z', pull_request_review_id: 5 },
+              { id: 10, user: { login: 'm' }, body: 'orphan', path: 'b.vue', line: null, created_at: '2026-11-28T10:00:00Z', pull_request_review_id: null },
+            ],
+          },
+    )
+    expect(await gh(fn).prReviewComments(96)).toEqual([
+      { id: 9, author: 'm', body: '`a.vue:17`: centre it', createdAt: '2026-11-28T22:19:38Z' },
+      { id: 10, author: 'm', body: '`b.vue`: orphan', createdAt: '2026-11-28T10:00:00Z' },
+    ])
+  })
+
   it('maps PR states, including merged', async () => {
     const pr = (n: number, state: string, merged: string | null) => ({
       number: n, title: 't', state, merged_at: merged, closed_at: null, created_at: 'c', html_url: 'u', head: { ref: `b${n}` },

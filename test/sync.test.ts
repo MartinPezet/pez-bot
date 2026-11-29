@@ -162,6 +162,29 @@ describe('sync: review comments on implementation PRs', () => {
     expect(h.gh.issues[0]?.labels).toEqual(['state:pr-review'])
   })
 
+  it('adds comments to a build that is queued but not started', async () => {
+    const h = reviewPr()
+    h.gh.issues[0]!.labels = ['state:approved']
+    kv.set(h.db, 'review.feedback.1', '**@martin**: first')
+    kv.set(h.db, 'review.seen.10', '2026-10-01T00:00:00Z')
+    h.gh.addComment(10, 'martin', 'second', '2026-10-02T00:00:00Z')
+    expect((await sync(h.deps)).outcome).toBe('ok')
+    expect(h.gh.issues[0]?.labels).toEqual(['state:approved'])
+    const fb = kv.get(h.db, 'review.feedback.1') ?? ''
+    expect(fb).toContain('first')
+    expect(fb).toContain('second')
+    expect(h.gh.comments.get(1)?.[0]?.body).toContain('Added to the queued build')
+    expect((await sync(h.deps)).outcome).toBe('noop')
+  })
+
+  it('sends back feedback that waited behind a CI fix', async () => {
+    const h = reviewPr()
+    kv.set(h.db, 'review.feedback.1', '**@martin**: rename')
+    expect((await sync(h.deps)).outcome).toBe('ok')
+    expect(h.gh.issues[0]?.labels).toEqual(['state:approved'])
+    expect(h.gh.comments.get(1)?.[0]?.body).toContain('waited behind a CI fix')
+  })
+
   it('lets failed CI go first', async () => {
     const h = reviewPr()
     h.gh.addComment(10, 'martin', 'also rename', '2026-10-02T00:00:00Z')
